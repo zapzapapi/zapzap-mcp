@@ -90,8 +90,10 @@ test("loadConfig reads support-mode env aliases and keeps defaults otherwise", (
     ALLOWED_TOOLS: "find_chats,send_text",
     ALLOWED_INSTANCE_IDS: "inst-a,inst-b",
     ZAPZAP_SUPPORT_STATE_PATH: "/tmp/zapzap-support-state.json",
+    ZAPZAP_SUPPORT_SIGNATURE: "*Marcelo:*",
     ZAPZAP_MAX_SENDS_PER_DAY: "10",
   });
+  assert.equal(on.supportSignature, "*Marcelo:*");
   assert.throws(() => loadConfig({ ...base, SUPPORT_MODE: "true" }), /ZAPZAP_SUPPORT_STATE_PATH/);
   assert.equal(on.supportMode, true);
   assert.deepEqual(on.allowedTools, ["find_chats", "send_text"]);

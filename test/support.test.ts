@@ -575,6 +575,98 @@ test("default runtime uses configured state path", () => {
   assert.equal(rt.state.filePath, cfg.supportLimits.statePath);
 });
 
+async function sendSigned(
+  cfg: ReturnType<typeof supportConfig>,
+  args: Record<string, unknown>,
+  tool = "send_text",
+) {
+  const { client, calls } = await connect(cfg, (call) => {
+    if (call.url.includes("/message/find")) return { body: history([]) };
+    return { body: { messageid: "SIG1" } };
+  });
+  const res: any = await client.callTool({ name: tool, arguments: args });
+  return { res, calls };
+}
+
+test("support signature prefixes text and rebuilds an existing prefix", async () => {
+  const signature = "*Marcelo:*";
+  const cases: Array<[string, string]> = [
+    ["Oi", "*Marcelo:*\nOi"],
+    ["*Marcelo:*\nOi", "*Marcelo:*\nOi"],
+    ["*Marcelo:* Oi", "*Marcelo:*\nOi"],
+    ["*Marcelo:*\n*Marcelo:* Oi", "*Marcelo:*\nOi"],
+    ["  *Marcelo:*\nOi", "*Marcelo:*\nOi"],
+  ];
+  for (const [input, expected] of cases) {
+    const cfg = supportConfig({ supportSignature: signature });
+    const { res, calls } = await sendSigned(cfg, { number: PHONE, text: input });
+    assert.notEqual(res.isError, true, input);
+    const send = calls.find((c) => c.url.includes("/send/text"));
+    assert.equal(send?.body.text, expected, input);
+  }
+});
+
+test("support signature applies to image and video captions and skips audio", async () => {
+  const cfg = supportConfig({ supportSignature: "*Marcelo:*" });
+  const image = await sendSigned(
+    cfg,
+    { number: PHONE, type: "image", file_url: "https://cdn.example.test/a.png", caption: "print" },
+    "send_media",
+  );
+  assert.notEqual(image.res.isError, true);
+  assert.equal(image.calls.find((c) => c.url.includes("/send/media"))?.body.text, "*Marcelo:*\nprint");
+
+  const video = await sendSigned(
+    supportConfig({ supportSignature: "*Marcelo:*" }),
+    { number: PHONE, type: "video", file_url: "https://cdn.example.test/a.mp4", caption: "*Marcelo:* clip" },
+    "send_media",
+  );
+  assert.equal(video.calls.find((c) => c.url.includes("/send/media"))?.body.text, "*Marcelo:*\nclip");
+
+  const audio = await sendSigned(
+    supportConfig({ supportSignature: "*Marcelo:*" }),
+    { number: PHONE, type: "ptt", file_url: "https://cdn.example.test/a.ogg" },
+    "send_media",
+  );
+  assert.notEqual(audio.res.isError, true);
+  assert.equal(audio.calls.find((c) => c.url.includes("/send/media"))?.body.text, undefined);
+});
+
+test("support signature refuses text or caption over the limit", async () => {
+  const cfg = supportConfig({ supportSignature: "*Marcelo:*" });
+  const text = await sendSigned(cfg, { number: PHONE, text: "x".repeat(4090) });
+  assert.equal(text.res.isError, true);
+  assert.match(text.res.content[0].text, /MESSAGE_TOO_LONG/);
+  assert.equal(text.calls.filter((c) => c.url.includes("/send/")).length, 0);
+
+  const caption = await sendSigned(
+    supportConfig({ supportSignature: "*Marcelo:*" }),
+    { number: PHONE, type: "image", file_url: "https://cdn.example.test/a.png", caption: "y".repeat(1020) },
+    "send_media",
+  );
+  assert.equal(caption.res.isError, true);
+  assert.match(caption.res.content[0].text, /MESSAGE_TOO_LONG/);
+  assert.equal(caption.calls.filter((c) => c.url.includes("/send/")).length, 0);
+});
+
+test("signature is not applied outside support mode or without the env", async () => {
+  const calls: Call[] = [];
+  const plainCfg = { ...config, defaultInstanceId: INSTANCE, supportSignature: "*Marcelo:*" };
+  const server = createServer(plainCfg, createHttp(plainCfg, routingFetch(() => ({ body: { messageid: "P" } }), calls)));
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test", version: "0" });
+  await Promise.all([server.connect(a), client.connect(b)]);
+  const plainRes: any = await client.callTool({
+    name: "send_text",
+    arguments: { number: PHONE, text: "Oi" },
+  });
+  assert.notEqual(plainRes.isError, true);
+  assert.equal(calls.find((c) => c.url.includes("/send/text"))?.body.text, "Oi");
+
+  const unsigned = await sendSigned(supportConfig(), { number: PHONE, text: "Oi" });
+  assert.equal(unsigned.calls.find((c) => c.url.includes("/send/text"))?.body.text, "Oi");
+});
+
 test("without support env the default server still lists every tool", async () => {
   const calls: Call[] = [];
   const server = createServer(config, createHttp(config, routingFetch(() => ({ body: { ok: true } }), calls)));

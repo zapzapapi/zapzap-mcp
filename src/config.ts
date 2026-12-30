@@ -36,6 +36,8 @@ export interface Config {
   allowedTools?: string[];
   /** If set, instance-scoped tools may only use these instance ids. */
   allowedInstanceIds?: string[];
+  /** Optional attendant prefix applied only in support mode, e.g. `*Marcelo:*`. */
+  supportSignature?: string;
   supportLimits: SupportLimits;
 }
 
@@ -105,6 +107,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (supportMode && !statePath) {
     throw new Error("ZAPZAP_SUPPORT_MODE requires ZAPZAP_SUPPORT_STATE_PATH so send limits survive a restart.");
   }
+  const supportSignature = envFirst(env, "ZAPZAP_SUPPORT_SIGNATURE", "SUPPORT_SIGNATURE");
   return {
     apiKey,
     apiSecret,
@@ -116,6 +119,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     supportMode,
     allowedTools,
     allowedInstanceIds,
+    supportSignature: supportSignature || undefined,
     supportLimits: {
       maxConsecutiveReplies: intFrom(
         envFirst(env, "ZAPZAP_MAX_CONSECUTIVE_REPLIES", "MAX_CONSECUTIVE_REPLIES"),

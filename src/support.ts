@@ -173,6 +173,48 @@ export function chatIdForFind(raw: string): string {
   return `${n}@s.whatsapp.net`;
 }
 
+const TEXT_LIMIT = 4096;
+const CAPTION_LIMIT = 1024;
+
+function stripLeadingSignature(text: string, signature: string): string {
+  let body = text;
+  for (;;) {
+    const trimmed = body.replace(/^\s+/, "");
+    if (!trimmed.startsWith(signature)) return trimmed;
+    body = trimmed.slice(signature.length).replace(/^[ \t]*\r?\n?/, "");
+  }
+}
+
+/**
+ * Prefix support-mode text with the attendant signature.
+ * Existing leading copies of the prefix are removed and the standard
+ * `signature\\nbody` form is rebuilt. Over-limit text is refused, never truncated.
+ */
+export function applySupportSignature(text: string, signature: string, limit: number, kind: "text" | "caption"): string {
+  const signed = `${signature}\n${stripLeadingSignature(text, signature)}`;
+  if (signed.length > limit) {
+    throw new SupportGuardError(
+      "MESSAGE_TOO_LONG",
+      `Signed ${kind} is ${signed.length} characters; the limit is ${limit}. Split the message and send it again.`,
+    );
+  }
+  return signed;
+}
+
+/** Apply the optional support signature after send guards. Audio and documents are left unchanged. */
+export function signSupportSend(toolName: string, args: any, config: Config): any {
+  const signature = config.supportSignature?.trim();
+  if (!config.supportMode || !signature) return args;
+  if (toolName === "send_text") {
+    return { ...args, text: applySupportSignature(String(args.text ?? ""), signature, TEXT_LIMIT, "text") };
+  }
+  if (toolName === "send_media" && (args.type === "image" || args.type === "video")) {
+    const caption = typeof args.caption === "string" ? args.caption : "";
+    return { ...args, caption: applySupportSignature(caption, signature, CAPTION_LIMIT, "caption") };
+  }
+  return args;
+}
+
 export function assertPrivateDestination(raw: string): void {
   const n = normalizeNumber(raw).trim();
   if (!n) throw new SupportGuardError("INVALID_DESTINATION", "Recipient number is required.");

@@ -58,6 +58,7 @@ Requer Node.js 18+.
 | `ZAPZAP_SEND_JITTER_MS` | não | Modo suporte: atraso aleatório extra (padrão 3000) |
 | `ZAPZAP_HUMAN_TAKEOVER_HOURS` | não | Modo suporte: pausa o chat depois de resposta humana que este MCP não enviou (padrão 2) |
 | `ZAPZAP_SUPPORT_STATE_PATH` | no modo suporte | Arquivo JSON com ids enviados, contadores e janelas de takeover. Obrigatório com `ZAPZAP_SUPPORT_MODE=true` |
+| `ZAPZAP_SUPPORT_SIGNATURE` | não | Só no modo suporte: prefixo como `*Marcelo:*`, aplicado em cada `send_text` e na legenda de imagem e vídeo |
 | `ZAPZAP_BASE_URL` | não | Padrão `https://api.zapzapapi.com/api/v1` |
 | `ZAPZAP_TIMEOUT_MS` | não | Padrão 20000 |
 | `ZAPZAP_MAX_RESPONSE_CHARS` | não | Padrão 20000; respostas maiores são cortadas |
@@ -83,6 +84,7 @@ Transporte Streamable HTTP opcional: `npx -y zapzap-mcp --http --port 3333` (esc
 - `wasSentByApi: true` também vale quando a pessoa responde pelo painel da ZapZap. O time deve assumir a conversa pelo celular (ou por outro cliente que não marque o envio como API). Resposta pelo painel não pausa o bot.
 - `ZAPZAP_SUPPORT_STATE_PATH` é obrigatório. O arquivo é relido com lock antes de cada verificação e de cada gravação, para dois processos não se sobrescreverem. Se o arquivo existe e não pode ser lido, o envio falha com `STATE_UNAVAILABLE`. Arquivo inexistente começa vazio. Histórico `message/find` ilegível falha fechado com `HISTORY_UNAVAILABLE`. Só uma lista reconhecida e vazia pode seguir.
 - Contadores antigos e janelas de takeover vencidas são limpos do arquivo de estado.
+- `ZAPZAP_SUPPORT_SIGNATURE` é opcional e só vale no modo suporte, depois das travas de envio. Cada `send_text` e cada legenda de imagem ou vídeo sai como `assinatura`, quebra de linha e o texto. Se o texto já começa com o prefixo (mesma linha, quebra ou repetido), o prefixo é remontado uma vez. Áudio e `ptt` não são assinados. Se o texto assinado passar de 4096 caracteres, ou a legenda de 1024, o envio é recusado com `MESSAGE_TOO_LONG` e não é cortado. Fora do modo suporte, ou sem a env, o texto não muda.
 
 Exemplo de start (sem segredos no arquivo; as credenciais ficam em outro arquivo):
 
@@ -93,6 +95,7 @@ export ZAPZAP_READ_ONLY=false
 export ZAPZAP_INSTANCE_ID=7bbf3aad-1005-4add-ac0c-e28246a3a8a7
 export ZAPZAP_ALLOWED_INSTANCE_IDS=7bbf3aad-1005-4add-ac0c-e28246a3a8a7
 export ZAPZAP_SUPPORT_STATE_PATH="$HOME/.zapzap-mcp/support-state.json"
+export ZAPZAP_SUPPORT_SIGNATURE='*Marcelo:*'
 ```
 
 Para ligar o envio num start que hoje é só leitura: mantenha as mesmas credenciais e a instância, defina `ZAPZAP_READ_ONLY=false`, `ZAPZAP_SUPPORT_MODE=true` e `ZAPZAP_ALLOWED_INSTANCE_IDS` com a instância de suporte.

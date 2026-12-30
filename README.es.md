@@ -58,6 +58,7 @@ Requiere Node.js 18+.
 | `ZAPZAP_SEND_JITTER_MS` | no | Modo soporte: retraso aleatorio extra (por defecto 3000) |
 | `ZAPZAP_HUMAN_TAKEOVER_HOURS` | no | Modo soporte: pausa el chat tras una respuesta humana que este MCP no envió (por defecto 2) |
 | `ZAPZAP_SUPPORT_STATE_PATH` | en modo soporte | Archivo JSON con ids enviados, contadores y ventanas de takeover. Obligatorio con `ZAPZAP_SUPPORT_MODE=true` |
+| `ZAPZAP_SUPPORT_SIGNATURE` | no | Solo en modo soporte: prefijo como `*Marcelo:*`, aplicado a cada `send_text` y a la leyenda de imagen y video |
 | `ZAPZAP_BASE_URL` | no | Por defecto `https://api.zapzapapi.com/api/v1` |
 | `ZAPZAP_TIMEOUT_MS` | no | Por defecto 20000 |
 | `ZAPZAP_MAX_RESPONSE_CHARS` | no | Por defecto 20000; las respuestas mayores se recortan |
@@ -83,6 +84,7 @@ Transporte Streamable HTTP opcional: `npx -y zapzap-mcp --http --port 3333` (esc
 - `wasSentByApi: true` también vale cuando la persona responde desde el panel de ZapZap. El equipo debe tomar la conversación desde el teléfono (u otro cliente que no marque el envío como API). Una respuesta por el panel no pausa el bot.
 - `ZAPZAP_SUPPORT_STATE_PATH` es obligatorio. El archivo se relee con lock antes de cada comprobación y de cada escritura, para que dos procesos no se pisen. Si el archivo existe y no se puede leer, el envío falla con `STATE_UNAVAILABLE`. Un archivo inexistente empieza vacío. Un historial `message/find` ilegible falla cerrado con `HISTORY_UNAVAILABLE`. Solo una lista reconocida y vacía puede seguir.
 - Los contadores antiguos y las ventanas de takeover vencidas se limpian del archivo de estado.
+- `ZAPZAP_SUPPORT_SIGNATURE` es opcional y solo vale en modo soporte, después de los límites de envío. Cada `send_text` y cada leyenda de imagen o video sale como `firma`, salto de línea y el texto. Si el texto ya empieza con el prefijo (misma línea, salto o repetido), el prefijo se reconstruye una vez. Audio y `ptt` no se firman. Si el texto firmado supera 4096 caracteres, o la leyenda 1024, el envío se rechaza con `MESSAGE_TOO_LONG` y no se recorta. Fuera del modo soporte, o sin la env, el texto no cambia.
 
 Ejemplo de arranque (sin secretos en el archivo; las credenciales van en otro archivo):
 
@@ -93,6 +95,7 @@ export ZAPZAP_READ_ONLY=false
 export ZAPZAP_INSTANCE_ID=7bbf3aad-1005-4add-ac0c-e28246a3a8a7
 export ZAPZAP_ALLOWED_INSTANCE_IDS=7bbf3aad-1005-4add-ac0c-e28246a3a8a7
 export ZAPZAP_SUPPORT_STATE_PATH="$HOME/.zapzap-mcp/support-state.json"
+export ZAPZAP_SUPPORT_SIGNATURE='*Marcelo:*'
 ```
 
 Para activar el envío en un arranque que hoy es solo lectura: mantén las mismas credenciales y la instancia, pon `ZAPZAP_READ_ONLY=false`, `ZAPZAP_SUPPORT_MODE=true` y `ZAPZAP_ALLOWED_INSTANCE_IDS` con la instancia de soporte.

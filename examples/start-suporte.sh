@@ -47,6 +47,7 @@ fi
   export ZAPZAP_SEND_JITTER_MS="${ZAPZAP_SEND_JITTER_MS:-3000}"
   export ZAPZAP_HUMAN_TAKEOVER_HOURS="${ZAPZAP_HUMAN_TAKEOVER_HOURS:-2}"
   export ZAPZAP_SUPPORT_STATE_PATH="$STATE_PATH"
+  export ZAPZAP_SUPPORT_SIGNATURE="${ZAPZAP_SUPPORT_SIGNATURE:-*Marcelo:*}"
   export ZAPZAP_BASE_URL="${ZAPZAP_BASE_URL:-https://api.zapzapapi.com/api/v1}"
   mkdir -p "$(dirname "$STATE_PATH")"
   exec node "$APP_DIR/dist/src/index.js"

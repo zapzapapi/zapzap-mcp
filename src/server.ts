@@ -11,6 +11,7 @@ import {
   enforceSendGuards,
   filterTools,
   recordSuccessfulSend,
+  signSupportSend,
   withSendLock,
   type SupportRuntime,
 } from "./support.js";
@@ -47,7 +48,8 @@ export async function runTool(
     const support = runtime ?? (config.supportMode ? defaultSupportRuntime(config) : undefined);
     const exec = async () => {
       if (support) await enforceSendGuards(tool.name, args, instance, config, http, support);
-      const req = tool.build(args, instance);
+      const signed = signSupportSend(tool.name, args, config);
+      const req = tool.build(signed, instance);
       const data = await http.call(req);
       if (support) await recordSuccessfulSend(tool.name, args, data, config, support);
       return { content: [{ type: "text" as const, text: formatResult(data, config.maxResponseChars) }] };

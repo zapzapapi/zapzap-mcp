@@ -29,6 +29,7 @@ Environment:
   ZAPZAP_SEND_JITTER_MS     optional  default 3000 (support mode)
   ZAPZAP_HUMAN_TAKEOVER_HOURS optional default 2 (support mode)
   ZAPZAP_SUPPORT_STATE_PATH required in support mode  JSON file for send state
+  ZAPZAP_SUPPORT_SIGNATURE  optional  support mode prefix, e.g. *Marcelo:*
 
 Default transport is stdio. --http serves Streamable HTTP on 127.0.0.1 (/mcp).
 `;

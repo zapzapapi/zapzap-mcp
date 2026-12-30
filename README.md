@@ -58,6 +58,7 @@ Requires Node.js 18+.
 | `ZAPZAP_SEND_JITTER_MS` | no | Support mode: extra random delay added to the gap (default 3000) |
 | `ZAPZAP_HUMAN_TAKEOVER_HOURS` | no | Support mode: pause a chat after a human reply this MCP did not send (default 2) |
 | `ZAPZAP_SUPPORT_STATE_PATH` | in support mode | JSON file for send ids, daily counters and takeover windows. Required when `ZAPZAP_SUPPORT_MODE=true` |
+| `ZAPZAP_SUPPORT_SIGNATURE` | no | Support mode only: prefix such as `*Marcelo:*`, applied to every `send_text` and to image/video captions |
 | `ZAPZAP_BASE_URL` | no | Default `https://api.zapzapapi.com/api/v1` |
 | `ZAPZAP_TIMEOUT_MS` | no | Default 20000 |
 | `ZAPZAP_MAX_RESPONSE_CHARS` | no | Default 20000; larger responses are truncated |
@@ -83,6 +84,7 @@ Optional Streamable HTTP transport: `npx -y zapzap-mcp --http --port 3333` (bind
 - `wasSentByApi: true` is also set when a person replies from the ZapZap panel. The team must take a conversation over from the phone (or another client that does not mark the send as API). A panel reply does not pause the bot.
 - `ZAPZAP_SUPPORT_STATE_PATH` is required. The file is re-read under a lock before every check and every write, so two processes do not clobber each other. If the file exists but cannot be read, sends fail with `STATE_UNAVAILABLE`. A missing file starts empty. An unreadable `message/find` response fails closed with `HISTORY_UNAVAILABLE`. Only a recognised empty list may proceed.
 - Old chat counters and expired takeover entries are pruned from the state file.
+- Optional `ZAPZAP_SUPPORT_SIGNATURE` is applied only in support mode, after the send guards. Every `send_text` and every image/video caption is sent as `signature` plus a newline plus the body. If the text already starts with the prefix (same line, newline, or repeated), the prefix is rebuilt once. Audio and `ptt` are not signed. If the signed text exceeds 4096 characters, or a caption exceeds 1024, the send is refused with `MESSAGE_TOO_LONG` and is not truncated. Without support mode, or without the env, the text is unchanged.
 
 Example launcher (no secrets in the file; credentials stay in a separate env file):
 
@@ -93,6 +95,7 @@ export ZAPZAP_READ_ONLY=false
 export ZAPZAP_INSTANCE_ID=7bbf3aad-1005-4add-ac0c-e28246a3a8a7
 export ZAPZAP_ALLOWED_INSTANCE_IDS=7bbf3aad-1005-4add-ac0c-e28246a3a8a7
 export ZAPZAP_SUPPORT_STATE_PATH="$HOME/.zapzap-mcp/support-state.json"
+export ZAPZAP_SUPPORT_SIGNATURE='*Marcelo:*'
 ```
 
 To turn sending on in an existing read-only launcher: keep the same credentials and instance, set `ZAPZAP_READ_ONLY=false`, set `ZAPZAP_SUPPORT_MODE=true`, and set `ZAPZAP_ALLOWED_INSTANCE_IDS` to the support instance.
