@@ -48,11 +48,50 @@ Requer Node.js 18+.
 | `ZAPZAP_API_SECRET` | sim | Enviada no cabeçalho `x-api-secret` |
 | `ZAPZAP_INSTANCE_ID` | não | Instância padrão, para não repetir `instance_id` |
 | `ZAPZAP_READ_ONLY` | não | `true` expõe só ferramentas de leitura |
+| `ZAPZAP_SUPPORT_MODE` | não | `true` liga o modo suporte (veja abaixo). Alias: `SUPPORT_MODE` |
+| `ZAPZAP_ALLOWED_TOOLS` | não | Lista de ferramentas, separada por vírgula. Alias: `ALLOWED_TOOLS` |
+| `ZAPZAP_ALLOWED_INSTANCE_IDS` | não | Instâncias permitidas; qualquer outro `instance_id` é recusado. Alias: `ALLOWED_INSTANCE_IDS` |
+| `ZAPZAP_MAX_CONSECUTIVE_REPLIES` | não | Modo suporte: máximo de respostas seguidas sem mensagem do cliente ou de humano (padrão 2) |
+| `ZAPZAP_MAX_SENDS_PER_CHAT_PER_DAY` | não | Modo suporte: teto por conversa por dia, America/Sao_Paulo (padrão 20) |
+| `ZAPZAP_MAX_SENDS_PER_DAY` | não | Modo suporte: teto diário total (padrão 300) |
+| `ZAPZAP_MIN_SEND_INTERVAL_MS` | não | Modo suporte: intervalo mínimo entre envios (padrão 3000) |
+| `ZAPZAP_SEND_JITTER_MS` | não | Modo suporte: atraso aleatório extra (padrão 3000) |
+| `ZAPZAP_HUMAN_TAKEOVER_HOURS` | não | Modo suporte: pausa o chat depois de resposta humana que este MCP não enviou (padrão 2) |
+| `ZAPZAP_SUPPORT_STATE_PATH` | não | Modo suporte: arquivo JSON com ids enviados, contadores e janelas de takeover |
 | `ZAPZAP_BASE_URL` | não | Padrão `https://api.zapzapapi.com/api/v1` |
 | `ZAPZAP_TIMEOUT_MS` | não | Padrão 20000 |
 | `ZAPZAP_MAX_RESPONSE_CHARS` | não | Padrão 20000; respostas maiores são cortadas |
 
+Sem as variáveis novas, o comportamento anterior permanece: todas as ferramentas aparecem (salvo `ZAPZAP_READ_ONLY=true`) e este servidor não limita o ritmo de envio.
+
 Transporte Streamable HTTP opcional: `npx -y zapzap-mcp --http --port 3333` (escuta em 127.0.0.1, endpoint `/mcp`, sem autenticação: coloque atrás do seu proxy).
+
+## Modo suporte
+
+`ZAPZAP_SUPPORT_MODE=true` serve para um agente de suporte que pode responder no WhatsApp. As travas ficam no servidor, mesmo se o agente errar.
+
+- Ferramentas expostas: leitura, exceto listagem de grupos, mais `send_text` e `send_media` (incluindo áudio `ptt`). Apagar, editar, reagir, botões, enquete, localização, marcar como lida, conectar, webhook e qualquer operação de grupo ficam ocultas mesmo com `ZAPZAP_READ_ONLY=false`. Ferramenta oculta chamada pelo nome também é recusada (`TOOL_FORBIDDEN`).
+- `ZAPZAP_READ_ONLY=true` continua escondendo o envio.
+- `ZAPZAP_ALLOWED_TOOLS` só restringe mais; não reabre ferramenta proibida no modo suporte.
+- Envio (e qualquer ferramenta com instância) só vale para ids em `ZAPZAP_ALLOWED_INSTANCE_IDS`. Sem essa lista, o modo suporte usa `ZAPZAP_INSTANCE_ID`. Outra instância devolve `INSTANCE_FORBIDDEN`.
+- Destino de grupo (`@g.us`) devolve `GROUP_FORBIDDEN`.
+- No máximo `ZAPZAP_MAX_CONSECUTIVE_REPLIES` envios seguidos no mesmo chat sem mensagem do cliente ou de humano (`CONSECUTIVE_LIMIT`).
+- Tetos diários: `CHAT_DAILY_LIMIT` e `DAILY_LIMIT`.
+- Intervalo mínimo com jitter entre envios.
+- Humano assume: antes de cada envio o servidor lê o histórico recente. Ele grava os ids devolvidos pelos próprios `send_text` / `send_media` (normaliza `OWNER:MSGID` e `MSGID`). Se a última mensagem `fromMe` não é um desses ids e não foi enviada pela API (`wasSentByApi` diferente de true), alguém respondeu pelo celular ou por outro cliente: o chat fica bloqueado por `ZAPZAP_HUMAN_TAKEOVER_HOURS` e a ferramenta devolve `HUMAN_TAKEOVER`. Os ids ficam neste processo; envio de fluxo pela API não conta como takeover humano, para o agente ainda poder responder o cliente.
+
+Exemplo de start (sem segredos no arquivo; as credenciais ficam em outro arquivo):
+
+```bash
+# veja examples/start-suporte.sh
+export ZAPZAP_SUPPORT_MODE=true
+export ZAPZAP_READ_ONLY=false
+export ZAPZAP_INSTANCE_ID=7bbf3aad-1005-4add-ac0c-e28246a3a8a7
+export ZAPZAP_ALLOWED_INSTANCE_IDS=7bbf3aad-1005-4add-ac0c-e28246a3a8a7
+export ZAPZAP_SUPPORT_STATE_PATH="$HOME/.zapzap-mcp/support-state.json"
+```
+
+Para ligar o envio num start que hoje é só leitura: mantenha as mesmas credenciais e a instância, defina `ZAPZAP_READ_ONLY=false`, `ZAPZAP_SUPPORT_MODE=true` e `ZAPZAP_ALLOWED_INSTANCE_IDS` com a instância de suporte.
 
 ## Ferramentas
 

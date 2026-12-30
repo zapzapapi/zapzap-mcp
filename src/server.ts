@@ -3,6 +3,17 @@ import { z } from "zod";
 import type { Config } from "./config.js";
 import { ZapZapApiError, formatResult, redact, type ZapZapHttp } from "./client.js";
 import { tools, type ToolDef } from "./tools.js";
+import {
+  SupportGuardError,
+  assertInstanceAllowed,
+  assertToolAllowed,
+  defaultSupportRuntime,
+  enforceSendGuards,
+  filterTools,
+  recordSuccessfulSend,
+  withSendLock,
+  type SupportRuntime,
+} from "./support.js";
 
 export const SERVER_NAME = "zapzap-mcp";
 export const SERVER_VERSION = "0.1.0";
@@ -22,15 +33,32 @@ function resolveInstance(args: { instance_id?: string }, config: Config): string
   return id;
 }
 
-export async function runTool(tool: ToolDef, args: any, config: Config, http: ZapZapHttp) {
+export async function runTool(
+  tool: ToolDef,
+  args: any,
+  config: Config,
+  http: ZapZapHttp,
+  runtime?: SupportRuntime,
+) {
   try {
+    assertToolAllowed(tool.name, config);
     const instance = tool.needsInstance ? resolveInstance(args, config) : "";
-    const req = tool.build(args, instance);
-    const data = await http.call(req);
-    return { content: [{ type: "text" as const, text: formatResult(data, config.maxResponseChars) }] };
+    if (tool.needsInstance) assertInstanceAllowed(instance, config);
+    const support = runtime ?? (config.supportMode ? defaultSupportRuntime(config) : undefined);
+    const exec = async () => {
+      if (support) await enforceSendGuards(tool.name, args, instance, config, http, support);
+      const req = tool.build(args, instance);
+      const data = await http.call(req);
+      if (support) recordSuccessfulSend(tool.name, args, data, config, support);
+      return { content: [{ type: "text" as const, text: formatResult(data, config.maxResponseChars) }] };
+    };
+    if (support && (tool.name === "send_text" || tool.name === "send_media")) {
+      return await withSendLock(exec);
+    }
+    return await exec();
   } catch (err) {
     const message =
-      err instanceof ZapZapApiError || err instanceof Error
+      err instanceof SupportGuardError || err instanceof ZapZapApiError || err instanceof Error
         ? redact(err.message, config)
         : "Unexpected error.";
     return { isError: true, content: [{ type: "text" as const, text: message }] };
@@ -38,14 +66,15 @@ export async function runTool(tool: ToolDef, args: any, config: Config, http: Za
 }
 
 export function activeTools(config: Config): ToolDef[] {
-  return config.readOnly ? tools.filter((t) => t.annotations.readOnlyHint) : tools;
+  return filterTools(config);
 }
 
-export function createServer(config: Config, http: ZapZapHttp): McpServer {
+export function createServer(config: Config, http: ZapZapHttp, runtime?: SupportRuntime): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     { instructions: INSTRUCTIONS },
   );
+  const support = runtime ?? (config.supportMode ? defaultSupportRuntime(config) : undefined);
   for (const tool of activeTools(config)) {
     server.registerTool(
       tool.name,
@@ -55,8 +84,10 @@ export function createServer(config: Config, http: ZapZapHttp): McpServer {
         inputSchema: tool.inputSchema as Record<string, z.ZodType>,
         annotations: { title: tool.title, ...tool.annotations },
       },
-      async (args: any) => runTool(tool, args, config, http),
+      async (args: any) => runTool(tool, args, config, http, support),
     );
   }
   return server;
 }
+
+export { tools };

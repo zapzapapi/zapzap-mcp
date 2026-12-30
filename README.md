@@ -48,11 +48,50 @@ Requires Node.js 18+.
 | `ZAPZAP_API_SECRET` | yes | Sent as the `x-api-secret` header |
 | `ZAPZAP_INSTANCE_ID` | no | Default instance, so tools do not need `instance_id` |
 | `ZAPZAP_READ_ONLY` | no | `true` exposes only read tools |
+| `ZAPZAP_SUPPORT_MODE` | no | `true` enables support-agent mode (see below). Alias: `SUPPORT_MODE` |
+| `ZAPZAP_ALLOWED_TOOLS` | no | Comma-separated tool names to expose. Alias: `ALLOWED_TOOLS` |
+| `ZAPZAP_ALLOWED_INSTANCE_IDS` | no | Comma-separated instance ids; any other `instance_id` is refused. Alias: `ALLOWED_INSTANCE_IDS` |
+| `ZAPZAP_MAX_CONSECUTIVE_REPLIES` | no | Support mode: max replies in a row without a customer or human message (default 2) |
+| `ZAPZAP_MAX_SENDS_PER_CHAT_PER_DAY` | no | Support mode: max sends to one chat per day, America/Sao_Paulo (default 20) |
+| `ZAPZAP_MAX_SENDS_PER_DAY` | no | Support mode: max sends across all chats per day (default 300) |
+| `ZAPZAP_MIN_SEND_INTERVAL_MS` | no | Support mode: minimum gap between sends (default 3000) |
+| `ZAPZAP_SEND_JITTER_MS` | no | Support mode: extra random delay added to the gap (default 3000) |
+| `ZAPZAP_HUMAN_TAKEOVER_HOURS` | no | Support mode: pause a chat after a human reply this MCP did not send (default 2) |
+| `ZAPZAP_SUPPORT_STATE_PATH` | no | Support mode: JSON file for send ids, daily counters and takeover windows |
 | `ZAPZAP_BASE_URL` | no | Default `https://api.zapzapapi.com/api/v1` |
 | `ZAPZAP_TIMEOUT_MS` | no | Default 20000 |
 | `ZAPZAP_MAX_RESPONSE_CHARS` | no | Default 20000; larger responses are truncated |
 
+Unset support variables keep the previous behaviour: every tool is exposed (unless `ZAPZAP_READ_ONLY=true`) and sends are not rate-limited by this server.
+
 Optional Streamable HTTP transport: `npx -y zapzap-mcp --http --port 3333` (binds to 127.0.0.1, endpoint `/mcp`, no auth: put it behind your own proxy).
+
+## Support mode
+
+`ZAPZAP_SUPPORT_MODE=true` is meant for a support agent that may send WhatsApp replies. The server, not the agent, enforces the limits.
+
+- Exposed tools: read-only tools except group listing, plus `send_text` and `send_media` (including `ptt` voice notes). Delete, edit, react, buttons, polls, location, mark-as-read, connect, webhooks and every group tool stay hidden even when `ZAPZAP_READ_ONLY=false`. A hidden tool is also refused if the client calls it by name (`TOOL_FORBIDDEN`).
+- `ZAPZAP_READ_ONLY=true` still hides send tools.
+- `ZAPZAP_ALLOWED_TOOLS` can narrow the list further; it cannot re-enable a tool that support mode forbids.
+- Sends (and any instance-scoped tool) are allowed only for ids in `ZAPZAP_ALLOWED_INSTANCE_IDS`. If that list is omitted, support mode uses `ZAPZAP_INSTANCE_ID`. Any other instance returns `INSTANCE_FORBIDDEN`.
+- Group destinations (`@g.us`) return `GROUP_FORBIDDEN`.
+- At most `ZAPZAP_MAX_CONSECUTIVE_REPLIES` sends in a row to the same chat without a customer or human message in between (`CONSECUTIVE_LIMIT`).
+- Daily caps: `CHAT_DAILY_LIMIT` and `DAILY_LIMIT`.
+- Minimum interval plus jitter between sends.
+- Human takeover: before each send the server reads recent chat history. It records the WhatsApp ids returned by its own `send_text` / `send_media` calls (ids are normalised, so `OWNER:MSGID` and `MSGID` match). If the latest `fromMe` message is not one of those ids and was not sent through the API (`wasSentByApi` is not true), a person replied from the phone or another client: the chat is blocked for `ZAPZAP_HUMAN_TAKEOVER_HOURS` and the tool returns `HUMAN_TAKEOVER`. Recording ids is local to this process; API sends from a welcome flow are not treated as a human takeover, so the agent can still answer the customer.
+
+Example launcher (no secrets in the file; credentials stay in a separate env file):
+
+```bash
+# see examples/start-suporte.sh
+export ZAPZAP_SUPPORT_MODE=true
+export ZAPZAP_READ_ONLY=false
+export ZAPZAP_INSTANCE_ID=7bbf3aad-1005-4add-ac0c-e28246a3a8a7
+export ZAPZAP_ALLOWED_INSTANCE_IDS=7bbf3aad-1005-4add-ac0c-e28246a3a8a7
+export ZAPZAP_SUPPORT_STATE_PATH="$HOME/.zapzap-mcp/support-state.json"
+```
+
+To turn sending on in an existing read-only launcher: keep the same credentials and instance, set `ZAPZAP_READ_ONLY=false`, set `ZAPZAP_SUPPORT_MODE=true`, and set `ZAPZAP_ALLOWED_INSTANCE_IDS` to the support instance.
 
 ## Tools
 

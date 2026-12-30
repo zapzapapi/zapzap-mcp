@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { loadConfig } from "./config.js";
 import { createHttp } from "./client.js";
 import { SERVER_VERSION, createServer } from "./server.js";
+import { defaultSupportRuntime } from "./support.js";
 
 const HELP = `zapzap-mcp ${SERVER_VERSION} - MCP server for ZapZap API (WhatsApp)
 
@@ -18,6 +19,16 @@ Environment:
   ZAPZAP_TIMEOUT_MS         optional  default 20000
   ZAPZAP_MAX_RESPONSE_CHARS optional  default 20000
   ZAPZAP_READ_ONLY          optional  true = expose only read-only tools
+  ZAPZAP_SUPPORT_MODE       optional  true = support guards: read tools + send_text/send_media
+  ZAPZAP_ALLOWED_TOOLS      optional  comma-separated tool names to expose
+  ZAPZAP_ALLOWED_INSTANCE_IDS optional comma-separated instance ids allowed for tools
+  ZAPZAP_MAX_CONSECUTIVE_REPLIES optional default 2 (support mode)
+  ZAPZAP_MAX_SENDS_PER_CHAT_PER_DAY optional default 20 (support mode)
+  ZAPZAP_MAX_SENDS_PER_DAY  optional  default 300 (support mode)
+  ZAPZAP_MIN_SEND_INTERVAL_MS optional default 3000 (support mode)
+  ZAPZAP_SEND_JITTER_MS     optional  default 3000 (support mode)
+  ZAPZAP_HUMAN_TAKEOVER_HOURS optional default 2 (support mode)
+  ZAPZAP_SUPPORT_STATE_PATH optional  JSON file for support-mode send state
 
 Default transport is stdio. --http serves Streamable HTTP on 127.0.0.1 (/mcp).
 `;
@@ -30,9 +41,10 @@ async function main(): Promise<void> {
   }
   const config = loadConfig();
   const http = createHttp(config);
+  const support = config.supportMode ? defaultSupportRuntime(config) : undefined;
 
   if (!argv.includes("--http")) {
-    await createServer(config, http).connect(new StdioServerTransport());
+    await createServer(config, http, support).connect(new StdioServerTransport());
     return;
   }
 
@@ -45,7 +57,7 @@ async function main(): Promise<void> {
       return;
     }
     // Stateless: a fresh server and transport per request.
-    const server = createServer(config, http);
+    const server = createServer(config, http, support);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {
       void transport.close();

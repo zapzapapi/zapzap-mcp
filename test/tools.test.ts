@@ -58,6 +58,17 @@ test("readOnly mode hides write tools", () => {
   assert.ok(!ro.some((t) => t.name === "send_text"));
 });
 
+test("support mode exposes read tools plus send_text and send_media only", () => {
+  const listed = activeTools({ ...config, supportMode: true, readOnly: false });
+  const names = listed.map((t) => t.name);
+  assert.ok(names.includes("find_messages"));
+  assert.ok(names.includes("send_text"));
+  assert.ok(names.includes("send_media"));
+  for (const banned of ["delete_message", "edit_message", "react_to_message", "create_group", "list_groups", "set_webhook"]) {
+    assert.ok(!names.includes(banned), banned);
+  }
+});
+
 test("phone numbers are normalized, JIDs untouched", () => {
   assert.equal(normalizeNumber("+55 (11) 99999-9999"), "5511999999999");
   assert.equal(normalizeNumber("123@g.us"), "123@g.us");
