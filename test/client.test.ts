@@ -75,4 +75,29 @@ test("loadConfig requires credentials and reads env only", () => {
   const c = loadConfig({ ZAPZAP_API_KEY: "k", ZAPZAP_API_SECRET: "s", ZAPZAP_READ_ONLY: "true", ZAPZAP_BASE_URL: "https://x.test/v1/" });
   assert.equal(c.readOnly, true);
   assert.equal(c.baseUrl, "https://x.test/v1");
+  assert.equal(c.supportMode, false);
+});
+
+test("loadConfig reads support-mode env aliases and keeps defaults otherwise", () => {
+  const base = { ZAPZAP_API_KEY: "k", ZAPZAP_API_SECRET: "s" };
+  const off = loadConfig(base);
+  assert.equal(off.supportMode, false);
+  assert.equal(off.allowedTools, undefined);
+  assert.equal(off.allowedInstanceIds, undefined);
+  const on = loadConfig({
+    ...base,
+    SUPPORT_MODE: "true",
+    ALLOWED_TOOLS: "find_chats,send_text",
+    ALLOWED_INSTANCE_IDS: "inst-a,inst-b",
+    ZAPZAP_SUPPORT_STATE_PATH: "/tmp/zapzap-support-state.json",
+    ZAPZAP_SUPPORT_SIGNATURE: "*Marcelo:*",
+    ZAPZAP_MAX_SENDS_PER_DAY: "10",
+  });
+  assert.equal(on.supportSignature, "*Marcelo:*");
+  assert.throws(() => loadConfig({ ...base, SUPPORT_MODE: "true" }), /ZAPZAP_SUPPORT_STATE_PATH/);
+  assert.equal(on.supportMode, true);
+  assert.deepEqual(on.allowedTools, ["find_chats", "send_text"]);
+  assert.deepEqual(on.allowedInstanceIds, ["inst-a", "inst-b"]);
+  assert.equal(on.supportLimits.maxSendsPerDay, 10);
+  assert.equal(on.supportLimits.maxConsecutiveReplies, 2);
 });

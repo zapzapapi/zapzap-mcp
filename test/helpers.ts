@@ -1,4 +1,5 @@
 import type { Config } from "../src/config.js";
+import { DEFAULT_SUPPORT_LIMITS } from "../src/config.js";
 
 export const config: Config = {
   apiKey: "key_test_1234567890",
@@ -8,6 +9,8 @@ export const config: Config = {
   timeoutMs: 1000,
   maxResponseChars: 2000,
   readOnly: false,
+  supportMode: false,
+  supportLimits: { ...DEFAULT_SUPPORT_LIMITS, minSendIntervalMs: 0, sendJitterMs: 0 },
 };
 
 export interface Call {

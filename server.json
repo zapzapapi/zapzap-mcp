@@ -38,6 +38,21 @@
           "name": "ZAPZAP_READ_ONLY",
           "description": "Set to true to expose only read-only tools (no sending).",
           "isRequired": false
+        },
+        {
+          "name": "ZAPZAP_SUPPORT_MODE",
+          "description": "Set to true to expose read tools plus send_text/send_media and enforce support send guards.",
+          "isRequired": false
+        },
+        {
+          "name": "ZAPZAP_ALLOWED_TOOLS",
+          "description": "Optional comma-separated tool names to expose.",
+          "isRequired": false
+        },
+        {
+          "name": "ZAPZAP_ALLOWED_INSTANCE_IDS",
+          "description": "Optional comma-separated instance ids allowed for instance-scoped tools.",
+          "isRequired": false
         }
       ]
     }

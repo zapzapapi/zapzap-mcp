@@ -73,3 +73,14 @@ test("read-only mode exposes only read tools", async () => {
   const { tools: listed } = await client.listTools();
   assert.ok(listed.length > 0 && listed.every((t) => t.annotations?.readOnlyHint === true));
 });
+
+test("support mode refuses delete_message even if the client calls it", async () => {
+  const { client, calls } = await connect(200, {}, { ...config, supportMode: true, allowedInstanceIds: ["inst-1"], defaultInstanceId: "inst-1" });
+  const { tools: listed } = await client.listTools();
+  assert.ok(!listed.some((t) => t.name === "delete_message"));
+  const res: any = await client
+    .callTool({ name: "delete_message", arguments: { message_id: "x" } })
+    .catch((e) => ({ isError: true, content: [{ text: String(e) }] }));
+  assert.equal(res.isError, true);
+  assert.equal(calls.length, 0);
+});
