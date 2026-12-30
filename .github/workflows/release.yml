@@ -2,6 +2,8 @@ name: Release
 # Publishes to npm. If the NPM_TOKEN secret exists (granular token, bypass 2FA), uses it; otherwise
 # falls back to Trusted Publisher (OIDC), which needs no token.
 # Trigger: push a tag like v0.1.0 (must match package.json version).
+# Do not push that tag until npm is configured (NPM_TOKEN or Trusted Publisher for this repository).
+# This workflow is the only publish path; a normal branch push does not publish.
 on:
   push:
     tags: ["v*"]

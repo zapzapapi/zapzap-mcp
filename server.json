@@ -53,6 +53,16 @@
           "name": "ZAPZAP_ALLOWED_INSTANCE_IDS",
           "description": "Optional comma-separated instance ids allowed for instance-scoped tools.",
           "isRequired": false
+        },
+        {
+          "name": "ZAPZAP_SUPPORT_STATE_PATH",
+          "description": "Required in support mode: JSON file for send ids, counters and takeover windows.",
+          "isRequired": false
+        },
+        {
+          "name": "ZAPZAP_SUPPORT_SIGNATURE",
+          "description": "Optional support-mode prefix applied to send_text and image/video captions.",
+          "isRequired": false
         }
       ]
     }

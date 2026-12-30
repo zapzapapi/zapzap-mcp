@@ -1,6 +1,6 @@
 # zapzap-mcp: servidor MCP de WhatsApp para Claude, Cursor y agentes de IA
 
-**zapzap-mcp es un servidor MCP que permite a los agentes de IA enviar y leer mensajes de WhatsApp mediante ZapZap API, una API de WhatsApp gestionada (sin alojar nada).** Instala con `npx -y zapzap-mcp`, define `ZAPZAP_API_KEY` y `ZAPZAP_API_SECRET`, y Claude, Cursor o cualquier cliente MCP obtiene 25 herramientas: texto, multimedia, encuestas, botones, chats, grupos y webhooks.
+**zapzap-mcp es un servidor MCP que permite a los agentes de IA enviar y leer mensajes de WhatsApp mediante ZapZap API, una API de WhatsApp gestionada (sin alojar nada).** Instala desde el repositorio mientras el paquete npm no esté publicado, define `ZAPZAP_API_KEY` y `ZAPZAP_API_SECRET`, y Claude, Cursor o cualquier cliente MCP obtiene 25 herramientas: texto, multimedia, encuestas, botones, chats, grupos y webhooks.
 
 [English](README.md) | [Português](README.pt-BR.md) | [Documentación](https://zapzapapi.com/es/docs) | [OpenAPI](https://zapzapapi.com/openapi/zapzap-openapi.en.json) | [llms.txt](https://zapzapapi.com/llms.txt)
 
@@ -15,14 +15,23 @@
 
 Obtén la clave y el secreto de la API en el panel de ZapZap (Ajustes > API) en https://app.zapzapapi.com y conecta un número de WhatsApp (instancia).
 
+El paquete npm `zapzap-mcp` aún no está publicado (`registry.npmjs.org/zapzap-mcp` devuelve 404). Hasta que se publique la etiqueta `v0.1.0`, instala desde el repositorio:
+
+```bash
+git clone https://github.com/zapzapapi/zapzap-mcp.git
+cd zapzap-mcp
+npm ci
+npm run build
+```
+
 **Claude Desktop** (`claude_desktop_config.json`), **Cursor** (`~/.cursor/mcp.json`):
 
 ```json
 {
   "mcpServers": {
     "zapzap": {
-      "command": "npx",
-      "args": ["-y", "zapzap-mcp"],
+      "command": "node",
+      "args": ["/ruta/absoluta/zapzap-mcp/dist/src/index.js"],
       "env": {
         "ZAPZAP_API_KEY": "your-api-key",
         "ZAPZAP_API_SECRET": "your-api-secret"
@@ -35,10 +44,10 @@ Obtén la clave y el secreto de la API en el panel de ZapZap (Ajustes > API) en 
 **Claude Code:**
 
 ```bash
-claude mcp add zapzap -e ZAPZAP_API_KEY=tu-clave -e ZAPZAP_API_SECRET=tu-secreto -- npx -y zapzap-mcp
+claude mcp add zapzap -e ZAPZAP_API_KEY=tu-clave -e ZAPZAP_API_SECRET=tu-secreto -- node /ruta/absoluta/zapzap-mcp/dist/src/index.js
 ```
 
-Requiere Node.js 18+.
+Requiere Node.js 18+. Cuando el paquete esté en npm, `npx -y zapzap-mcp` será el camino corto.
 
 ## Configuración (variables de entorno)
 
@@ -65,7 +74,7 @@ Requiere Node.js 18+.
 
 Sin las variables nuevas el comportamiento anterior se mantiene: se exponen todas las herramientas (salvo `ZAPZAP_READ_ONLY=true`) y este servidor no limita el ritmo de envío.
 
-Transporte Streamable HTTP opcional: `npx -y zapzap-mcp --http --port 3333` (escucha en 127.0.0.1, endpoint `/mcp`, sin autenticación: ponlo detrás de tu proxy).
+Transporte Streamable HTTP opcional: `node dist/src/index.js --http --port 3333` (escucha en 127.0.0.1, endpoint `/mcp`, sin autenticación: ponlo detrás de tu proxy).
 
 ## Modo soporte
 
