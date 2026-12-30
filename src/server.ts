@@ -49,7 +49,7 @@ export async function runTool(
       if (support) await enforceSendGuards(tool.name, args, instance, config, http, support);
       const req = tool.build(args, instance);
       const data = await http.call(req);
-      if (support) recordSuccessfulSend(tool.name, args, data, config, support);
+      if (support) await recordSuccessfulSend(tool.name, args, data, config, support);
       return { content: [{ type: "text" as const, text: formatResult(data, config.maxResponseChars) }] };
     };
     if (support && (tool.name === "send_text" || tool.name === "send_media")) {

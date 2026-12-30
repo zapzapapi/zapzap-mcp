@@ -102,6 +102,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     allowedInstanceIds = [defaultInstanceId];
   }
   const statePath = envFirst(env, "ZAPZAP_SUPPORT_STATE_PATH", "SUPPORT_STATE_PATH");
+  if (supportMode && !statePath) {
+    throw new Error("ZAPZAP_SUPPORT_MODE requires ZAPZAP_SUPPORT_STATE_PATH so send limits survive a restart.");
+  }
   return {
     apiKey,
     apiSecret,

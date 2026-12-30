@@ -28,7 +28,7 @@ Environment:
   ZAPZAP_MIN_SEND_INTERVAL_MS optional default 3000 (support mode)
   ZAPZAP_SEND_JITTER_MS     optional  default 3000 (support mode)
   ZAPZAP_HUMAN_TAKEOVER_HOURS optional default 2 (support mode)
-  ZAPZAP_SUPPORT_STATE_PATH optional  JSON file for support-mode send state
+  ZAPZAP_SUPPORT_STATE_PATH required in support mode  JSON file for send state
 
 Default transport is stdio. --http serves Streamable HTTP on 127.0.0.1 (/mcp).
 `;

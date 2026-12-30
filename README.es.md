@@ -57,7 +57,7 @@ Requiere Node.js 18+.
 | `ZAPZAP_MIN_SEND_INTERVAL_MS` | no | Modo soporte: intervalo mínimo entre envíos (por defecto 3000) |
 | `ZAPZAP_SEND_JITTER_MS` | no | Modo soporte: retraso aleatorio extra (por defecto 3000) |
 | `ZAPZAP_HUMAN_TAKEOVER_HOURS` | no | Modo soporte: pausa el chat tras una respuesta humana que este MCP no envió (por defecto 2) |
-| `ZAPZAP_SUPPORT_STATE_PATH` | no | Modo soporte: archivo JSON con ids enviados, contadores y ventanas de takeover |
+| `ZAPZAP_SUPPORT_STATE_PATH` | en modo soporte | Archivo JSON con ids enviados, contadores y ventanas de takeover. Obligatorio con `ZAPZAP_SUPPORT_MODE=true` |
 | `ZAPZAP_BASE_URL` | no | Por defecto `https://api.zapzapapi.com/api/v1` |
 | `ZAPZAP_TIMEOUT_MS` | no | Por defecto 20000 |
 | `ZAPZAP_MAX_RESPONSE_CHARS` | no | Por defecto 20000; las respuestas mayores se recortan |
@@ -70,15 +70,19 @@ Transporte Streamable HTTP opcional: `npx -y zapzap-mcp --http --port 3333` (esc
 
 `ZAPZAP_SUPPORT_MODE=true` está pensado para un agente de soporte que puede responder por WhatsApp. Los límites los aplica el servidor.
 
-- Herramientas expuestas: lectura, excepto listado de grupos, más `send_text` y `send_media` (incluido audio `ptt`). Borrar, editar, reaccionar, botones, encuestas, ubicación, marcar como leído, conectar, webhooks y cualquier operación de grupo quedan ocultas aunque `ZAPZAP_READ_ONLY=false`. Una herramienta oculta también se rechaza si el cliente la llama por nombre (`TOOL_FORBIDDEN`).
+- Herramientas expuestas: lectura, excepto listado de grupos, más `send_text` y `send_media` (imagen, video, audio, documento y `ptt`). Borrar, editar, reaccionar, botones, encuestas, ubicación, marcar como leído, conectar, webhooks y cualquier operación de grupo quedan ocultas aunque `ZAPZAP_READ_ONLY=false`. Una herramienta oculta también se rechaza si el cliente la llama por nombre (`TOOL_FORBIDDEN`).
 - `ZAPZAP_READ_ONLY=true` sigue ocultando el envío.
 - `ZAPZAP_ALLOWED_TOOLS` solo restringe más; no rehabilita una herramienta prohibida en modo soporte.
 - El envío (y cualquier herramienta con instancia) solo vale para ids en `ZAPZAP_ALLOWED_INSTANCE_IDS`. Si se omite, el modo soporte usa `ZAPZAP_INSTANCE_ID`. Otra instancia devuelve `INSTANCE_FORBIDDEN`.
-- Un destino de grupo (`@g.us`) devuelve `GROUP_FORBIDDEN`.
-- Como máximo `ZAPZAP_MAX_CONSECUTIVE_REPLIES` envíos seguidos al mismo chat sin mensaje del cliente o de un humano (`CONSECUTIVE_LIMIT`).
+- Un destino de grupo devuelve `GROUP_FORBIDDEN`: `@g.us`, el formato antiguo `\d+-\d+` y un número sin `@` con más de 15 dígitos. Sin `@` solo se aceptan 10 a 15 dígitos.
+- El móvil brasileño con y sin el 9.º dígito comparte la misma clave de conversación. Un destino `@lid` se mapea al teléfono cuando el historial trae `sender_pn`; si no, el lid tiene su propio tope.
+- Como máximo `ZAPZAP_MAX_CONSECUTIVE_REPLIES` envíos seguidos al mismo chat. Un mensaje del cliente **o** un `fromMe` humano reinicia esa cuenta (`CONSECUTIVE_LIMIT`).
 - Topes diarios: `CHAT_DAILY_LIMIT` y `DAILY_LIMIT`.
 - Intervalo mínimo con jitter entre envíos.
-- Humano toma el control: antes de cada envío el servidor lee el historial reciente. Guarda los ids devueltos por sus propios `send_text` / `send_media` (normaliza `OWNER:MSGID` y `MSGID`). Si el último mensaje `fromMe` no es uno de esos ids y no se envió por la API (`wasSentByApi` distinto de true), alguien respondió desde el teléfono u otro cliente: el chat queda bloqueado durante `ZAPZAP_HUMAN_TAKEOVER_HOURS` y la herramienta devuelve `HUMAN_TAKEOVER`. Los ids viven en este proceso; un envío de flujo por API no cuenta como takeover humano, para que el agente aún pueda responder al cliente.
+- Humano toma el control: antes de cada envío el servidor lee el historial y revisa todos los `fromMe` dentro de `ZAPZAP_HUMAN_TAKEOVER_HOURS`. Guarda los ids de sus propios envíos, prefiriendo `messageid` / `messageId` (normaliza `OWNER:MSGID` y `MSGID`). Cualquier `fromMe` que este MCP no envió y que no tiene `wasSentByApi: true` cuenta como humano, aunque después haya salido un aviso de flujo o de cobro por la API. `takeoverUntil` es la hora del mensaje humano más reciente más las horas configuradas. Con la pausa activa se relee el historial y se renueva la ventana si hay un humano más reciente. La herramienta devuelve `HUMAN_TAKEOVER`.
+- `wasSentByApi: true` también vale cuando la persona responde desde el panel de ZapZap. El equipo debe tomar la conversación desde el teléfono (u otro cliente que no marque el envío como API). Una respuesta por el panel no pausa el bot.
+- `ZAPZAP_SUPPORT_STATE_PATH` es obligatorio. El archivo se relee con lock antes de cada comprobación y de cada escritura, para que dos procesos no se pisen. Si el archivo existe y no se puede leer, el envío falla con `STATE_UNAVAILABLE`. Un archivo inexistente empieza vacío. Un historial `message/find` ilegible falla cerrado con `HISTORY_UNAVAILABLE`. Solo una lista reconocida y vacía puede seguir.
+- Los contadores antiguos y las ventanas de takeover vencidas se limpian del archivo de estado.
 
 Ejemplo de arranque (sin secretos en el archivo; las credenciales van en otro archivo):
 

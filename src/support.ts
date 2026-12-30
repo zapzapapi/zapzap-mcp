@@ -1,4 +1,12 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import type { Config } from "./config.js";
 import type { ZapZapHttp } from "./client.js";
@@ -42,6 +50,8 @@ export interface ChatMessage {
   fromMe: boolean;
   wasSentByApi?: boolean;
   timestamp: number;
+  chatid?: string;
+  senderPn?: string;
 }
 
 interface DayCount {
@@ -60,6 +70,8 @@ interface PersistedState {
   dailyTotal: DayCount;
   lastSendAt: number;
   takeoverUntil: Record<string, number>;
+  /** Maps a @lid chat to the phone key once history reveals the phone. */
+  lidAliases: Record<string, string>;
 }
 
 export interface SupportRuntime {
@@ -70,7 +82,10 @@ export interface SupportRuntime {
 }
 
 const MAX_SENT_IDS = 5_000;
-const FIND_LIMIT = 30;
+const FIND_LIMIT = 100;
+const LOCK_STALE_MS = 30_000;
+const LOCK_WAIT_MS = 10_000;
+const CHAT_RETENTION_MS = 2 * 86_400_000;
 
 export function defaultSupportRuntime(config: Config): SupportRuntime {
   return {
@@ -89,7 +104,6 @@ export function isToolAllowed(name: string, config: Config): boolean {
     if (SUPPORT_FORBIDDEN_TOOLS.has(name)) return false;
     if (tool.annotations.readOnlyHint) return true;
     if (!SUPPORT_SEND_TOOLS.has(name)) return false;
-    // READ_ONLY still hides sends; support mode does not override it.
     return !config.readOnly;
   }
   if (config.readOnly) return tool.annotations.readOnlyHint;
@@ -124,22 +138,61 @@ export function assertInstanceAllowed(instanceId: string, config: Config): void 
 
 export function isGroupDestination(raw: string): boolean {
   const n = raw.trim().toLowerCase();
-  return n.endsWith("@g.us") || n.includes("@g.us") || n.endsWith("@broadcast") || n.includes("@newsletter");
+  if (n.endsWith("@g.us") || n.includes("@g.us") || n.endsWith("@broadcast") || n.includes("@newsletter")) {
+    return true;
+  }
+  if (/^\d+-\d+$/.test(n)) return true;
+  if (!n.includes("@")) {
+    const digits = n.replace(/\D/g, "");
+    if (digits.length > 15) return true;
+  }
+  return false;
 }
 
-/** Stable chat key: group JID kept, private chats reduced to digits (or lid). */
+/** Brazilian mobiles share one key with or without the 9th digit (55 + DDD + 9 + 8 digits). */
+export function canonicalPhoneKey(digits: string): string {
+  if (digits.length === 13 && digits.startsWith("55") && Number(digits.slice(2, 4)) >= 11 && digits[4] === "9") {
+    return digits.slice(0, 4) + digits.slice(5);
+  }
+  return digits;
+}
+
+/** Stable chat key: group JID kept, private chats reduced to a canonical phone (or lid). */
 export function chatKey(raw: string): string {
   const n = normalizeNumber(raw).toLowerCase();
   if (n.endsWith("@g.us") || n.endsWith("@broadcast") || n.includes("@newsletter")) return n;
   if (n.endsWith("@lid")) return n;
-  const base = n.split("@")[0] ?? n;
-  return base.replace(/\D/g, "") || n;
+  const base = (n.split("@")[0] ?? n).split(":")[0] ?? n;
+  const digits = base.replace(/\D/g, "");
+  return digits ? canonicalPhoneKey(digits) : n;
 }
 
 export function chatIdForFind(raw: string): string {
   const n = normalizeNumber(raw);
   if (n.includes("@")) return n;
   return `${n}@s.whatsapp.net`;
+}
+
+export function assertPrivateDestination(raw: string): void {
+  const n = normalizeNumber(raw).trim();
+  if (!n) throw new SupportGuardError("INVALID_DESTINATION", "Recipient number is required.");
+  if (isGroupDestination(n)) {
+    throw new SupportGuardError("GROUP_FORBIDDEN", "Support mode cannot send to groups.");
+  }
+  if (n.includes("@")) {
+    const domain = n.slice(n.indexOf("@") + 1).toLowerCase();
+    if (domain === "lid" || domain === "s.whatsapp.net" || domain === "c.us") return;
+    throw new SupportGuardError("INVALID_DESTINATION", "Support mode only sends to a private chat.");
+  }
+  const digits = n.replace(/\D/g, "");
+  if (digits.length < 10 || digits.length > 15) {
+    throw new SupportGuardError(
+      digits.length > 15 ? "GROUP_FORBIDDEN" : "INVALID_DESTINATION",
+      digits.length > 15
+        ? "Support mode cannot send to groups."
+        : "Recipient must be a phone number with 10 to 15 digits.",
+    );
+  }
 }
 
 /** WhatsApp ids appear as bare ids or OWNER:MSGID; compare the last segment. */
@@ -160,10 +213,10 @@ export function extractSentIds(payload: unknown): string[] {
     }
     if (typeof value !== "object") return;
     const o = value as Record<string, unknown>;
-    for (const k of ["messageId", "messageid", "id", "msgId"]) {
-      if (typeof o[k] === "string" && o[k]) ids.add(normalizeMessageId(o[k] as string));
+    const preferred = [o.messageid, o.messageId, (o.key as Record<string, unknown> | undefined)?.id];
+    for (const v of preferred) {
+      if (typeof v === "string" && v) ids.add(normalizeMessageId(v));
     }
-    if (o.key && typeof o.key === "object") visit(o.key, depth + 1);
     if (o.data) visit(o.data, depth + 1);
     if (o.message) visit(o.message, depth + 1);
   };
@@ -191,27 +244,34 @@ function asTime(value: unknown): number {
   return 0;
 }
 
+function historyUnavailable(detail: string): never {
+  throw new SupportGuardError("HISTORY_UNAVAILABLE", `Could not read chat history to enforce send guards (${detail}).`);
+}
+
+function messageListFrom(payload: unknown): unknown[] {
+  if (typeof payload === "string" || payload == null) {
+    historyUnavailable("response was not JSON");
+  }
+  if (Array.isArray(payload)) return payload;
+  if (typeof payload !== "object") historyUnavailable("unexpected response format");
+  const o = payload as Record<string, unknown>;
+  if (Array.isArray(o.messages)) return o.messages;
+  if (o.data && typeof o.data === "object" && Array.isArray((o.data as Record<string, unknown>).messages)) {
+    return (o.data as Record<string, unknown>).messages as unknown[];
+  }
+  historyUnavailable("unexpected response format");
+}
+
 export function parseChatMessages(payload: unknown): ChatMessage[] {
-  const raw = Array.isArray(payload)
-    ? payload
-    : payload && typeof payload === "object"
-      ? ((payload as Record<string, unknown>).messages ??
-        (payload as Record<string, unknown>).data ??
-        [])
-      : [];
-  const list = Array.isArray(raw)
-    ? raw
-    : raw && typeof raw === "object" && Array.isArray((raw as Record<string, unknown>).messages)
-      ? ((raw as Record<string, unknown>).messages as unknown[])
-      : [];
+  const list = messageListFrom(payload);
   const out: ChatMessage[] = [];
   for (const item of list) {
-    if (!item || typeof item !== "object") continue;
+    if (!item || typeof item !== "object") historyUnavailable("message entry was not an object");
     const m = item as Record<string, unknown>;
-    const ids = [m.id, m.messageid, m.messageId, (m.key as Record<string, unknown> | undefined)?.id]
+    const ids = [m.messageid, m.messageId, m.id, (m.key as Record<string, unknown> | undefined)?.id]
       .filter((v): v is string => typeof v === "string" && v.length > 0)
       .map(normalizeMessageId);
-    if (!ids.length) continue;
+    if (!ids.length) historyUnavailable("message without id");
     const fromMe =
       asBool(m.fromMe) ??
       asBool((m.key as Record<string, unknown> | undefined)?.fromMe) ??
@@ -221,6 +281,8 @@ export function parseChatMessages(payload: unknown): ChatMessage[] {
       fromMe,
       wasSentByApi: asBool(m.wasSentByApi),
       timestamp: asTime(m.messageTimestamp ?? m.timestamp ?? m.wa_timestamp),
+      chatid: typeof m.chatid === "string" ? m.chatid : undefined,
+      senderPn: typeof m.sender_pn === "string" ? m.sender_pn : typeof m.senderPn === "string" ? m.senderPn : undefined,
     });
   }
   out.sort((a, b) => b.timestamp - a.timestamp);
@@ -244,42 +306,77 @@ function emptyChat(day: string): ChatDayCount {
   return { day, count: 0, consecutive: 0, lastSendAt: 0 };
 }
 
+function blankState(): PersistedState {
+  return {
+    sentIds: [],
+    chats: {},
+    dailyTotal: emptyDay(""),
+    lastSendAt: 0,
+    takeoverUntil: {},
+    lidAliases: {},
+  };
+}
+
+function parseState(raw: string): PersistedState {
+  const parsed = JSON.parse(raw) as Partial<PersistedState>;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("state file is not an object");
+  }
+  return {
+    sentIds: Array.isArray(parsed.sentIds) ? parsed.sentIds.map(String) : [],
+    chats: parsed.chats && typeof parsed.chats === "object" ? parsed.chats : {},
+    dailyTotal: parsed.dailyTotal ?? emptyDay(""),
+    lastSendAt: typeof parsed.lastSendAt === "number" ? parsed.lastSendAt : 0,
+    takeoverUntil: parsed.takeoverUntil && typeof parsed.takeoverUntil === "object" ? parsed.takeoverUntil : {},
+    lidAliases: parsed.lidAliases && typeof parsed.lidAliases === "object" ? parsed.lidAliases : {},
+  };
+}
+
 export class SupportState {
   private data: PersistedState;
+  unavailable = false;
 
   constructor(private readonly path?: string) {
     this.data = this.load();
   }
 
+  get filePath(): string | undefined {
+    return this.path;
+  }
+
+  reload(): void {
+    this.data = this.load();
+  }
+
   private load(): PersistedState {
-    const blank: PersistedState = {
-      sentIds: [],
-      chats: {},
-      dailyTotal: emptyDay(""),
-      lastSendAt: 0,
-      takeoverUntil: {},
-    };
-    if (!this.path) return blank;
+    this.unavailable = false;
+    if (!this.path) return blankState();
+    if (!existsSync(this.path)) return blankState();
     try {
-      const parsed = JSON.parse(readFileSync(this.path, "utf8")) as Partial<PersistedState>;
-      return {
-        sentIds: Array.isArray(parsed.sentIds) ? parsed.sentIds.map(String) : [],
-        chats: parsed.chats && typeof parsed.chats === "object" ? parsed.chats : {},
-        dailyTotal: parsed.dailyTotal ?? emptyDay(""),
-        lastSendAt: typeof parsed.lastSendAt === "number" ? parsed.lastSendAt : 0,
-        takeoverUntil: parsed.takeoverUntil && typeof parsed.takeoverUntil === "object" ? parsed.takeoverUntil : {},
-      };
+      return parseState(readFileSync(this.path, "utf8"));
     } catch {
-      return blank;
+      this.unavailable = true;
+      return blankState();
     }
   }
 
   persist(): void {
-    if (!this.path) return;
+    if (!this.path || this.unavailable) return;
     mkdirSync(dirname(this.path), { recursive: true });
     const tmp = `${this.path}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(this.data), { encoding: "utf8", mode: 0o600 });
     renameSync(tmp, this.path);
+  }
+
+  prune(now: number): void {
+    for (const [chat, until] of Object.entries(this.data.takeoverUntil)) {
+      if (until <= now) delete this.data.takeoverUntil[chat];
+    }
+    const today = dayStamp(now);
+    for (const [chat, row] of Object.entries(this.data.chats)) {
+      const stale = row.lastSendAt > 0 && now - row.lastSendAt > CHAT_RETENTION_MS;
+      if (stale && row.day !== today) delete this.data.chats[chat];
+    }
   }
 
   hasSentId(id: string): boolean {
@@ -324,7 +421,16 @@ export class SupportState {
   }
 
   setTakeover(chat: string, until: number): void {
-    this.data.takeoverUntil[chat] = until;
+    const prev = this.data.takeoverUntil[chat] ?? 0;
+    this.data.takeoverUntil[chat] = Math.max(prev, until);
+  }
+
+  aliasLid(lid: string, phoneKey: string): void {
+    this.data.lidAliases[lid] = phoneKey;
+  }
+
+  resolveKey(rawKey: string): string {
+    return this.data.lidAliases[rawKey] ?? rawKey;
   }
 
   recordSend(chat: string, day: string, now: number): void {
@@ -346,15 +452,31 @@ function idsMatch(message: ChatMessage, state: SupportState): boolean {
 }
 
 /**
- * A fromMe message is treated as a human takeover when this MCP did not send it
- * and it was not sent through the API (phone / WhatsApp app). API sends from
- * flows stay allowed so a welcome flow does not lock the chat.
+ * A fromMe message counts as a human takeover when this MCP did not send it
+ * and it was not sent through the API. Panel replies also set wasSentByApi,
+ * so the team must take a chat over from the phone, not from the panel.
  */
 export function isHumanFromMe(message: ChatMessage, state: SupportState): boolean {
   if (!message.fromMe) return false;
   if (idsMatch(message, state)) return false;
   if (message.wasSentByApi === true) return false;
   return true;
+}
+
+export function latestHumanFromMe(
+  messages: ChatMessage[],
+  state: SupportState,
+  now: number,
+  windowMs: number,
+): ChatMessage | undefined {
+  let latest: ChatMessage | undefined;
+  for (const m of messages) {
+    if (!isHumanFromMe(m, state)) continue;
+    const ts = m.timestamp || now;
+    if (now - ts > windowMs) continue;
+    if (!latest || ts > (latest.timestamp || 0)) latest = m;
+  }
+  return latest;
 }
 
 export function consecutiveMcpReplies(messages: ChatMessage[], state: SupportState): number {
@@ -370,6 +492,17 @@ export function consecutiveMcpReplies(messages: ChatMessage[], state: SupportSta
   return n;
 }
 
+function phoneFromHistory(messages: ChatMessage[]): string | undefined {
+  for (const m of messages) {
+    for (const raw of [m.senderPn, m.chatid]) {
+      if (!raw || raw.toLowerCase().includes("@lid") || raw.toLowerCase().includes("@g.us")) continue;
+      const key = chatKey(raw);
+      if (/^\d{10,15}$/.test(key) || (key.length === 12 && key.startsWith("55"))) return key;
+    }
+  }
+  return undefined;
+}
+
 async function fetchChatMessages(http: ZapZapHttp, instance: string, chat: string): Promise<ChatMessage[]> {
   const payload = await http.call({
     method: "POST",
@@ -381,7 +514,6 @@ async function fetchChatMessages(http: ZapZapHttp, instance: string, chat: strin
 
 let sendChain: Promise<void> = Promise.resolve();
 
-/** Serialize support-mode sends so interval, caps and consecutive counts stay consistent. */
 export function withSendLock<T>(fn: () => Promise<T>): Promise<T> {
   const run = sendChain.then(fn, fn);
   sendChain = run.then(
@@ -389,6 +521,49 @@ export function withSendLock<T>(fn: () => Promise<T>): Promise<T> {
     () => undefined,
   );
   return run;
+}
+
+async function withFileLock<T>(path: string | undefined, sleep: (ms: number) => Promise<void>, fn: () => Promise<T>): Promise<T> {
+  if (!path) return fn();
+  const lock = `${path}.lock`;
+  mkdirSync(dirname(path), { recursive: true });
+  const started = Date.now();
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch {
+      try {
+        const age = Date.now() - statSync(lock).mtimeMs;
+        if (age > LOCK_STALE_MS) rmdirSync(lock);
+      } catch {
+        /* lock disappeared */
+      }
+      if (Date.now() - started > LOCK_WAIT_MS) {
+        throw new SupportGuardError("STATE_UNAVAILABLE", "Could not lock the support state file.");
+      }
+      await sleep(25);
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    try {
+      rmdirSync(lock);
+    } catch {
+      /* already released */
+    }
+  }
+}
+
+function assertStateReady(config: Config, state: SupportState): void {
+  if (!config.supportLimits.statePath) {
+    throw new SupportGuardError("STATE_UNAVAILABLE", "Support mode requires ZAPZAP_SUPPORT_STATE_PATH.");
+  }
+  state.reload();
+  if (state.unavailable) {
+    throw new SupportGuardError("STATE_UNAVAILABLE", "Support state file exists but could not be read.");
+  }
 }
 
 export async function enforceSendGuards(
@@ -401,90 +576,119 @@ export async function enforceSendGuards(
 ): Promise<void> {
   if (!config.supportMode || !SEND_TOOLS.has(toolName)) return;
   const dest = String(args.number ?? "");
-  if (!dest) throw new SupportGuardError("INVALID_DESTINATION", "Recipient number is required.");
-  if (isGroupDestination(dest)) {
-    throw new SupportGuardError("GROUP_FORBIDDEN", "Support mode cannot send to groups.");
-  }
+  assertPrivateDestination(dest);
   assertInstanceAllowed(instance, config);
 
-  const now = runtime.now();
-  const chat = chatKey(dest);
-  const limits = config.supportLimits;
-  const day = dayStamp(now);
+  await withFileLock(config.supportLimits.statePath, runtime.sleep, async () => {
+    assertStateReady(config, runtime.state);
 
-  if (runtime.state.takeoverUntil(chat) > now) {
-    throw new SupportGuardError(
-      "HUMAN_TAKEOVER",
-      "A human replied in this chat. Automatic sending is paused.",
-    );
-  }
-
-  let messages: ChatMessage[];
-  try {
-    messages = await fetchChatMessages(http, instance, dest);
-  } catch (err) {
-    throw new SupportGuardError(
-      "HISTORY_UNAVAILABLE",
-      `Could not read chat history to enforce send guards (${(err as Error).message}).`,
-    );
-  }
-
-  const lastFromMe = messages.find((m) => m.fromMe);
-  const lastSendAt = runtime.state.chatLastSendAt(chat);
-  // Ignore a human fromMe that is older than our last successful send: history can lag.
-  const humanIsNewerThanOurSend = !lastFromMe?.timestamp || !lastSendAt || lastFromMe.timestamp >= lastSendAt;
-  if (lastFromMe && isHumanFromMe(lastFromMe, runtime.state) && humanIsNewerThanOurSend) {
-    const ageMs = lastFromMe.timestamp ? now - lastFromMe.timestamp : 0;
+    const now = runtime.now();
+    const limits = config.supportLimits;
+    const day = dayStamp(now);
     const windowMs = limits.humanTakeoverHours * 3_600_000;
-    if (!lastFromMe.timestamp || ageMs <= windowMs) {
-      const until = (lastFromMe.timestamp || now) + windowMs;
-      runtime.state.setTakeover(chat, Math.max(until, now + 1));
+    runtime.state.prune(now);
+
+    let messages: ChatMessage[];
+    try {
+      messages = await fetchChatMessages(http, instance, dest);
+    } catch (err) {
+      if (err instanceof SupportGuardError) throw err;
+      throw new SupportGuardError(
+        "HISTORY_UNAVAILABLE",
+        `Could not read chat history to enforce send guards (${(err as Error).message}).`,
+      );
+    }
+
+    let chat = chatKey(dest);
+    if (chat.endsWith("@lid")) {
+      const phone = phoneFromHistory(messages);
+      if (phone) {
+        runtime.state.aliasLid(chat, phone);
+        chat = phone;
+      } else {
+        chat = runtime.state.resolveKey(chat);
+      }
+    }
+
+    const human = latestHumanFromMe(messages, runtime.state, now, windowMs);
+    if (human) {
+      const until = (human.timestamp || now) + windowMs;
+      runtime.state.setTakeover(chat, until);
+      runtime.state.setConsecutive(chat, 0);
       runtime.state.persist();
+    }
+
+    if (runtime.state.takeoverUntil(chat) > now) {
       throw new SupportGuardError(
         "HUMAN_TAKEOVER",
         "A human replied in this chat. Automatic sending is paused.",
       );
     }
-  }
 
-  const latest = messages[0];
-  // Only trust a customer message as a reset when it is at least as new as our last send.
-  // A stale history page must not reopen the consecutive-reply window.
-  if (latest && !latest.fromMe && (!lastSendAt || latest.timestamp >= lastSendAt)) {
-    runtime.state.setConsecutive(chat, 0);
-    runtime.state.persist();
-  }
-  const consecutive = Math.max(consecutiveMcpReplies(messages, runtime.state), runtime.state.consecutive(chat));
-  if (consecutive >= limits.maxConsecutiveReplies) {
-    throw new SupportGuardError(
-      "CONSECUTIVE_LIMIT",
-      `Already sent ${limits.maxConsecutiveReplies} replies in a row without a customer or human message.`,
-    );
-  }
-  if (runtime.state.chatCount(chat, day) >= limits.maxSendsPerChatPerDay) {
-    throw new SupportGuardError("CHAT_DAILY_LIMIT", "Daily send limit for this conversation was reached.");
-  }
-  if (runtime.state.dailyCount(day) >= limits.maxSendsPerDay) {
-    throw new SupportGuardError("DAILY_LIMIT", "Daily send limit for this server was reached.");
-  }
+    const latest = messages[0];
+    const lastSendAt = runtime.state.chatLastSendAt(chat);
+    const interrupted =
+      latest &&
+      (!latest.fromMe || isHumanFromMe(latest, runtime.state)) &&
+      (!lastSendAt || !latest.timestamp || latest.timestamp >= lastSendAt);
+    if (interrupted) {
+      runtime.state.setConsecutive(chat, 0);
+      runtime.state.persist();
+    }
+    const consecutive = Math.max(consecutiveMcpReplies(messages, runtime.state), runtime.state.consecutive(chat));
+    if (consecutive >= limits.maxConsecutiveReplies) {
+      throw new SupportGuardError(
+        "CONSECUTIVE_LIMIT",
+        `Already sent ${limits.maxConsecutiveReplies} replies in a row without a customer or human message.`,
+      );
+    }
+    if (runtime.state.chatCount(chat, day) >= limits.maxSendsPerChatPerDay) {
+      throw new SupportGuardError("CHAT_DAILY_LIMIT", "Daily send limit for this conversation was reached.");
+    }
+    if (runtime.state.dailyCount(day) >= limits.maxSendsPerDay) {
+      throw new SupportGuardError("DAILY_LIMIT", "Daily send limit for this server was reached.");
+    }
 
-  const jitter = limits.sendJitterMs > 0 ? Math.floor(runtime.random() * (limits.sendJitterMs + 1)) : 0;
-  const wait = runtime.state.lastSendAt + limits.minSendIntervalMs + jitter - now;
-  if (wait > 0) await runtime.sleep(wait);
+    const jitter = limits.sendJitterMs > 0 ? Math.floor(runtime.random() * (limits.sendJitterMs + 1)) : 0;
+    const wait = runtime.state.lastSendAt + limits.minSendIntervalMs + jitter - now;
+    if (wait > 0) await runtime.sleep(wait);
+  });
 }
 
-export function recordSuccessfulSend(
+/** Lock, reload, mutate and persist. Used by tests that simulate two processes. */
+export async function updateSupportState(
+  path: string,
+  fn: (state: SupportState) => void,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<void> {
+  await withFileLock(path, sleep, async () => {
+    const state = new SupportState(path);
+    if (state.unavailable) {
+      throw new SupportGuardError("STATE_UNAVAILABLE", "Support state file exists but could not be read.");
+    }
+    fn(state);
+    state.persist();
+  });
+}
+
+export async function recordSuccessfulSend(
   toolName: string,
   args: { number?: string },
   payload: unknown,
   config: Config,
   runtime: SupportRuntime,
-): void {
+): Promise<void> {
   if (!config.supportMode || !SEND_TOOLS.has(toolName)) return;
   const dest = String(args.number ?? "");
   if (!dest) return;
-  const now = runtime.now();
-  runtime.state.recordSentIds(extractSentIds(payload));
-  runtime.state.recordSend(chatKey(dest), dayStamp(now), now);
-  runtime.state.persist();
+  await withFileLock(config.supportLimits.statePath, runtime.sleep, async () => {
+    assertStateReady(config, runtime.state);
+    const now = runtime.now();
+    let chat = chatKey(dest);
+    chat = runtime.state.resolveKey(chat);
+    runtime.state.recordSentIds(extractSentIds(payload));
+    runtime.state.recordSend(chat, dayStamp(now), now);
+    runtime.state.prune(now);
+    runtime.state.persist();
+  });
 }
